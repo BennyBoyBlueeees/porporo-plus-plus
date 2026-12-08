@@ -12,6 +12,9 @@ No.
 ## Are there any important differences from the original Porporo implementation?
 Well, the main important difference is that sending commands to Porporo itself has been moved from device 1 to device D (port 0x10 -> port 0xD0, port 0x11 -> port 0xD1, etc, etc.), since device 1 is the console.
 
+## Hey, I noticed a bug and I know how to fix it, should I make a pull request?
+YES YES YES PLEASE I BEG OF YOU
+
 ## TO-DO
 - Fix up the last bugs from the great Uxn2 port-over.
 - Figure out some kind of system to stop the entirety of Porporo from locking up when a program does an infinite loop
