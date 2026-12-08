@@ -1,5 +1,5 @@
 # Porporo++
-A attempt to bring the original [Porporo](https://git.sr.ht/~rabbits/porporo/tree) up-to-date.
+A attempt to bring the original [Porporo](https://git.sr.ht/~rabbits/porporo/) up-to-date.
 ## What?
 Yup.
 ## Why?
@@ -8,3 +8,12 @@ Because I really like the idea behind it, and it'd make using the Varvara ecosys
 I'm currently trying to replace most of the internal I/O logic with the I/O logic from uxn2.
 ## Is it going well?
 No.
+
+## Are there any important differences from the original Porporo implementation?
+Well, the main important difference is that sending commands to Porporo itself has been moved from device 1 to device D (port 0x10 -> port 0xD0, port 0x11 -> port 0xD1, etc, etc.), since device 1 is the console.
+
+## TO-DO
+- Fix up the last bugs from the great Uxn2 port-over.
+- Figure out some kind of system to stop the entirety of Porporo from locking up when a program does an infinite loop?
+- Maybe figure out an elegant way to display an instance's console on screen? Like a transparent overlay over the screen? Or being able to attach log.rom to an instance?
+- How will you pass command line arguments to apps? Should there be some kind of modified version of M/PC that allows that? Or some other terminal implementation? Or something else entirely?
