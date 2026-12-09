@@ -1,3 +1,5 @@
+Python rewrite overway. For now, enjoy the last moments of the original porporo source.
+
 # Porporo++
 A attempt to bring the original [Porporo](https://git.sr.ht/~rabbits/porporo/) up-to-date.
 ## What?
