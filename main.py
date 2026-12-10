@@ -17,15 +17,10 @@ def load_sym(f):
         r["maxlen"]=max(r["maxlen"],len(name))
     return r
 
-device_deo={
-    0x10: lambda a: print("R!!!!"),
-    0x18: lambda a: print(chr(a),end="")
-}
-
-a=Uxn(deo=device_deo)
+a=Varvara()
 #with open("opctest.rom.sym","rb") as f:
 #    w=load_sym(f)
-with open("opctest.rom","rb") as f:
-    a.load_file(f)
+with open("TEST.rom","rb") as f:
+    a.load(f.read())
 #a.symbols=w
 a.run(0x100)

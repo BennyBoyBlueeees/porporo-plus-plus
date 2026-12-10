@@ -1,542 +1,364 @@
+#!/usr/bin/env python3
+
+import sys
+import disassembler
+
+class StackOverflow(Exception):
+    pass
+
+class StackUnderflow(Exception):
+    pass
+
+def signed(u8):
+    if u8 & 0x80:
+        return -(0x100 - u8)
+    else:
+        return u8
+
+class Stack:
+    def __init__(self):
+        self.array = bytearray(0x100)
+        self.view = memoryview(self.array)
+        self.ptr = 0
+        self.kptr = 0
+        self.k = False
+
+    def push8(self, v):
+        if self.ptr >= 0xff:
+            raise StackOverflow()
+        self.view[self.ptr] = v & 0xff
+        self.ptr += 1
+
+    def push16(self, v):
+        if self.ptr >= 0xfe:
+            raise StackOverflow()
+        self.view[self.ptr] = (v & 0xff00) >> 8
+        self.view[self.ptr+1] = v & 0xff
+        self.ptr += 2
+
+    def pop8(self):
+        if self.k:
+            ptr = self.kptr
+        else:
+            ptr = self.ptr
+        if ptr < 1:
+            raise StackUnderflow()
+        ptr -= 1
+        v = self.view[ptr]
+        if self.k:
+            self.kptr = ptr
+        else:
+            self.ptr = ptr
+        return v
+
+    def pop16(self):
+        if self.k:
+            ptr = self.kptr
+        else:
+            ptr = self.ptr
+        if self.ptr < 2:
+            raise StackUnderflow()
+        ptr -= 2
+        v = self.view[ptr] << 8
+        v |= self.view[ptr+1]
+        if self.k:
+            self.kptr = ptr
+        else:
+            self.ptr = ptr
+        return v
+
+    def keep(self, mode):
+        self.k = mode
+        self.kptr = self.ptr
+
+    def __repr__(self):
+        return str([hex(self.array[i]) for i in range(self.ptr)])
+
 class Uxn:
-	def __init__(self,dei=None,deo=None):
-		self.wst=[]
-		self.rst=[]
-		self.ram=[0 for i in range(65536)]
-		self.devices=[0 for i in range(256)]
-		self.backup_wst=[]
-		self.backup_rst=[]
-		self.dei_table=dei
-		self.deo_table=deo
-		self.symbols={"maxlen":0}
-	def us8_2_s8(self,v):
-		return v - 256 if v > 127 else v
-	def load_file(self,f):
-		bytes=f.read()
-		for i in range(len(bytes)):
-			self.ram[i+0x100]=int(bytes[i])
-	def restore_stack(self,r=False):
-		if r:
-			self.rst=self.backup_rst.copy()
-		else:
-			self.wst=self.backup_wst.copy()
-	def get_stack(self,r=False):
-		return self.rst if r else self.wst
-	def pop2(self,retur):
-		lo=self.get_stack(retur).pop()
-		hi=self.get_stack(retur).pop()
-		return (hi<<8)|lo
-	def push2(self,value,hi=None,retur=False):
-		if hi==None:
-			self.get_stack(retur).append(value>>8)
-			self.get_stack(retur).append(value&255)
-		else:
-			self.get_stack(retur).append(hi&255)
-			self.get_stack(retur).append(value&255)
-	def load2(self,addr,retur=False):
-		self.get_stack(retur).append(self.ram[addr])
-		self.get_stack(retur).append(self.ram[addr+1])
-		return (hi<<8)|lo
-	def dei(self,p):
-		if self.dei_table:
-			if p in self.dei_table.keys():
-				return self.dei[p](v)
-			else:
-				return self.devices[p]
-		else:
-			return self.devices[p]
-	def deo(self,p,v):
-		if self.deo_table:
-			if p in self.deo_table.keys():
-				self.deo_table[p](v)
-			else:
-				self.devices[p]=v
-		else:
-			self.devices[p]=v
-	def run(self,pc):
-		while True:
-			instr=self.ram[pc]
-			opc=pc
-			pc+=1
-			typ=instr & 0x1f
-			short=(instr & 0x20)!=0
-			retur=(instr & 0x40)!=0
-			keep=(instr & 0x80)!=0
-			self.backup_wst=self.wst.copy()
-			self.backup_rst=self.rst.copy()
-			if typ==0x00:
-				if instr==0x00:
-					break
-				elif instr==0x20:
-					hi=self.ram[pc]
-					lo=self.ram[pc+1]
-					pc+=2
-					if self.get_stack(False).pop()!=0:
-						pc+=(hi<<8)|lo
-				elif instr==0x40:
-					hi=self.ram[pc]
-					lo=self.ram[pc+1]
-					pc+=2
-					pc+=(hi<<8)|lo
-				elif instr==0x60:
-					hi=self.ram[pc]
-					lo=self.ram[pc+1]
-					self.push2(pc+2,retur=True)
-					pc+=2
-					pc+=(hi<<8)|lo
-				elif keep:
-					if short:
-						hi=self.ram[pc]
-						lo=self.ram[pc+1]
-						self.push2((hi<<8)|lo,retur=retur)
-						pc+=2
-					else:
-						self.get_stack(retur).append(self.ram[pc])
-						pc+=1
-			elif typ==0x01:
-				if short:
-					num=self.pop2(retur)
-				else:
-					num=self.get_stack(retur).pop()
+    page_program = 0x100
+    def __init__(self):
+        self.ram_array = bytearray(0x10000)
+        self.ram = memoryview(self.ram_array)
+        self.wst = Stack()
+        self.rst = Stack()
+        self.dev_array = bytearray(0x100)
+        self.dev = memoryview(self.dev_array)
+        self.pc = 0
+        self.halted = False
+        self.s = False
+        self.r = False
+        self.k = False
 
-				if keep:
-					self.restore_stack(retur)
-				if short:
-					self.push2((num+1)&65535,retur=retur)
-				else:
-					self.get_stack(retur).append((num+1)&255)
+    def load(self, rom):
+        self.ram[Uxn.page_program:Uxn.page_program + len(rom)] = rom
 
-			elif typ==0x02:
-				if keep:
-					continue
-				
-				if short:
-					self.pop2(retur)
-				else:
-					self.get_stack(retur).pop()
-			elif typ==0x03:
-				if short:
-					_=self.pop2(retur)
-					num=self.pop2(retur)
-				else:
-					_=self.get_stack(retur).pop()
-					num=self.get_stack(retur).pop()
+    def eval(self, pc):
+        self.halted = False
+        self.pc = pc
+        while not self.halted:
+            self.step()
 
-				if keep:
-					self.restore_stack(retur)
-				
-				if short:
-					self.push2(num,retur=retur)
-				else:
-					self.get_stack(retur).append(num)
-			elif typ==0x04:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-								
-				if keep:
-					self.restore_stack(retur)
-				
-				
-				if short:
-					self.push2(a,retur=retur)
-					self.push2(b,retur=retur)
-				else:
-					self.get_stack(retur).append(a)
-					self.get_stack(retur).append(b)
-			elif typ==0x05:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-					c=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-					c=self.get_stack(retur).pop()
-								
-				if keep:
-					self.restore_stack(retur)
-				
-				
-				if short:
-					self.push2(c,retur=retur)
-					self.push2(b,retur=retur)
-					self.push2(a,retur=retur)
-				else:
-					self.get_stack(retur).append(c)
-					self.get_stack(retur).append(b)
-					self.get_stack(retur).append(a)
-			elif typ==0x06:
-				if short:
-					a=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
+    def set_pc(self, pc):
+        self.pc = pc
 
-				if keep:
-					self.restore_stack(retur)
+    def step(self):
+        if self.pc == 0:
+            self.halt()
+            return
+        op = self.ram[self.pc]
+        self.pc += 1
+        if op == 0:
+            self.halt()
+            return
+        opcode = op & 0x1f
+        self.s = True if op & 0x20 else False
+        if op & 0x40:
+            self.r = True
+            self.src = self.rst
+            self.dst = self.wst
+        else:
+            self.r = False
+            self.src = self.wst
+            self.dst = self.rst
+        self.k = True if op & 0x80 else False
+        self.src.keep(self.k) # set keep mode and initialize kptr
 
-				if short:
-					self.push2(a,retur=retur)
-					self.push2(a,retur=retur)
-				else:
-					self.get_stack(retur).append(a)
-					self.get_stack(retur).append(a)
-			elif typ==0x07:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
+        if opcode == 0x00:   # LIT
+            self.push(self.src, self.peek(self.pc))
+            self.pc += 2 if self.s else 1
+        elif opcode == 0x01: # INC
+            a = self.pop()
+            a += 1
+            self.push(self.src, a)
+        elif opcode == 0x02: # POP
+            self.pop()
+        elif opcode == 0x03: # NIP
+            b = self.pop()
+            self.pop()
+            self.push(self.src, b)
+        elif opcode == 0x04: # SWP
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, b)
+            self.push(self.src, a)
+        elif opcode == 0x05: # ROT
+            c = self.pop()
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, b)
+            self.push(self.src, c)
+            self.push(self.src, a)
+        elif opcode == 0x06: # DUP
+            a = self.pop()
+            self.push(self.src, a)
+            self.push(self.src, a)  
+        elif opcode == 0x07: # OVR
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a)
+            self.push(self.src, b)
+            self.push(self.src, a)
+        elif opcode == 0x08: # EQU
+            b = self.pop()
+            a = self.pop()
+            if a == b:
+                self.src.push8(0x01)
+            else:
+                self.src.push8(0x00)
+        elif opcode == 0x09: # NEQ
+            b = self.pop()
+            a = self.pop()
+            if a != b:
+                self.src.push8(0x01)
+            else:
+                self.src.push8(0x00)
+        elif opcode == 0x0a: # GTH:
+            b = self.pop()
+            a = self.pop()
+            if a > b:
+                self.src.push8(0x01)
+            else:
+                self.src.push8(0x00)
+        elif opcode == 0x0b: # LTH
+            b = self.pop()
+            a = self.pop()
+            if a < b:
+                self.src.push8(0x01)
+            else:
+                self.src.push8(0x00)
+        elif opcode == 0x0c: # JMP
+            a = self.pop()
+            self.jump(a)
+        elif opcode == 0x0d: # JCN
+            a = self.pop()
+            flag = self.src.pop8()
+            if flag != 0:
+                self.jump(a)
+        elif opcode == 0x0e: # JSR
+            a = self.pop()
+            self.dst.push16(self.pc)
+            self.jump(a)
+        elif opcode == 0x0f: # STH
+            a = self.pop()
+            self.push(self.dst, a)
+        elif opcode == 0x10: # LDZ
+            a = self.src.pop8()
+            v = self.peek(a)
+            self.push(self.src, v)
+        elif opcode == 0x11: # STZ
+            a = self.src.pop8()
+            v = self.pop()
+            self.poke(a, v)
+        elif opcode == 0x12: # LDR
+            a = signed(self.src.pop8())
+            v = self.peek(self.pc + a)
+            self.push(self.src, v)
+        elif opcode == 0x13: # STR
+            a = signed(self.src.pop8())
+            v = self.pop()
+            self.poke(self.pc + a, v)
+        elif opcode == 0x14: # LDA
+            a = self.src.pop16()
+            v = self.peek(a)
+            self.push(self.src, v)
+        elif opcode == 0x15: # STA
+            a = self.src.pop16()
+            v = self.pop()
+            self.poke(a, v)
+        elif opcode == 0x16: # DEI
+            a = self.src.pop8()
+            self.push(self.src, self.devr(a))
+        elif opcode == 0x17: # DEO
+            a = self.src.pop8()
+            v = self.pop()
+            self.devw(a, v)
+        elif opcode == 0x18: # ADD
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a + b)
+        elif opcode == 0x19: # SUB
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a - b)
+        elif opcode == 0x1a: # MUL
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a * b)
+        elif opcode == 0x1b: # DIV
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a // b)
+        elif opcode == 0x1c: # AND
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a & b)
+        elif opcode == 0x1d: # ORA
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a | b)
+        elif opcode == 0x1e: # EOR
+            b = self.pop()
+            a = self.pop()
+            self.push(self.src, a ^ b)
+        elif opcode == 0x1f: # SFT
+            b = self.src.pop8()
+            a = self.pop()
+            left = (b & 0xf0) >> 4
+            right = b & 0x0f
+            self.push(self.src, a >> right << left)
 
-				if keep:
-					self.restore_stack(retur)
+    def push(self, stack, v):
+        if self.s:
+            stack.push16(v)
+        else:
+            stack.push8(v)
 
-				if short:
-					self.push2(a,retur=retur)
-					self.push2(b,retur=retur)
-					self.push2(a,retur=retur)
-				else:
-					self.get_stack(retur).append(a)
-					self.get_stack(retur).append(b)
-					self.get_stack(retur).append(a)
-			elif typ==0x08:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
+    def pop(self):
+        if self.s:
+            return self.src.pop16()
+        else:
+            return self.src.pop8()
 
-				if keep:
-					self.restore_stack(retur)
+    def peek8(self, addr):
+        return self.ram[addr]
 
-				self.get_stack(retur).append(1 if a==b else 0)
-			elif typ==0x09:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
+    def peek16(self, addr):
+        return (self.ram[addr] << 8) | (self.ram[addr+1] & 0xff)
 
-				if keep:
-					self.restore_stack(retur)
+    def peek(self, addr):
+        if self.s:
+            return self.peek16(addr)
+        else:
+            return self.peek8(addr)
 
-				self.get_stack(retur).append(1 if a!=b else 0)
-			elif typ==0x0a:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
+    def poke8(self, addr, v):
+        self.ram[addr] = v
 
-				if keep:
-					self.restore_stack(retur)
+    def poke16(self, addr, v):
+        self.ram[addr] = (v & 0xff00) >> 8
+        self.ram[addr+1] = v & 0xff
 
-				self.get_stack(retur).append(1 if b>a else 0)
-			elif typ==0x0b:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
+    def poke(self, addr, v):
+        if self.s:
+            self.poke16(addr, v)
+        else:
+            self.poke8(addr, v)
 
-				if keep:
-					self.restore_stack(retur)
+    def jump(self, a):
+        if self.s:
+            self.pc = a
+        else:
+            self.pc += signed(a)
 
-				self.get_stack(retur).append(1 if b<a else 0)
-			elif typ==0x0c:
-				if short:
-					a=self.pop2(retur)
-					dest=a
-				else:
-					a=self.get_stack(retur).pop()
-					dest=pc+a
-				pc=dest
-				if keep:
-					self.restore_stack(retur)
-			elif typ==0x0d:
-				con=self.get_stack(retur).pop()!=0
-				if short:
-					a=self.pop2(retur)
-					dest=a
-				else:
-					a=self.get_stack(retur).pop()
-					dest=pc+a
-				if con:
-					pc=dest
-				if keep:
-					self.restore_stack(retur)
-			elif typ==0x0e:
-				if short:
-					a=self.pop2(retur)
-					dest=a
-				else:
-					a=self.get_stack(retur).pop()
-					dest=pc+a
-				self.push2(pc,retur=True)
-				pc=dest
-				if keep:
-					self.restore_stack(retur)
-			elif typ==0x0f:
-				if short:
-					v=self.pop2(retur)
-				else:
-					v=self.get_stack(retur).pop()
+    def devr(self, a):
+        v = self.dei(a)
+        if self.s:
+            v = v << 8 | self.dei((a+1) & 0xff)
+        return v
 
-				if keep:
-					self.restore_stack(retur)
-				
-				if short:
-					self.push2(v&255,v>>8,retur=not retur)
-				else:
-					self.get_stack(not retur).append(v)
-			elif typ==0x10:
-				addr=self.get_stack(retur).pop()
-				
-				if keep:
-					self.restore_stack(retur)
+    def devw(self, a, v):
+        if self.s:
+            self.deo(a, v >> 8)
+            self.deo((a + 1) & 0xff, v & 0xff)
+        else:
+            self.deo(a, v & 0xff)
 
-				if short:
-					v=self.push2((self.ram[addr+1]<<8)|self.ram[addr],retur=retur)
-				else:
-					v=self.get_stack(retur).append(self.ram[addr])
-			elif typ==0x11:
-				addr=self.get_stack(retur).pop()
-				if short:
-					v=self.pop2(retur=retur)
-				else:
-					v=self.get_stack(retur).pop()
+    def dei(self, a):
+        return self.dev[a]
 
-				if keep:
-					self.restore_stack(retur)
-				
-				if short:
-					self.ram[addr]=v>>8
-					self.ram[addr+1]=v&255
-				else:
-					self.ram[addr]=v&255
-			elif typ==0x12:
-				addr=pc+self.us8_2_s8(self.get_stack(retur).pop())
-				
-				if keep:
-					self.restore_stack(retur)
+    def deo(self, a, v):
+        self.dev[a] = v
 
-				if short:
-					v=self.push2((self.ram[addr+1]<<8)|self.ram[addr],retur=retur)
-				else:
-					v=self.get_stack(retur).append(self.ram[addr])
-			elif typ==0x13:
-				if short:
-					v=self.pop2(retur=retur)
-				else:
-					v=self.get_stack(retur).pop()
-				addr=pc+(self.get_stack(retur).pop()-128)
-				
-				if keep:
-					self.restore_stack(retur)
+    def get_vec(self, a):
+        a = a & 0xf0
+        return (self.dev[a] << 8) | self.dev[a+1]
 
-				if short:
-					self.ram[addr]=v>>8
-					self.ram[addr+1]=v&255
-				else:
-					self.ram[addr]=v&255
-			elif typ==0x14:
-				addr=self.pop2(retur=retur)
-				
-				if keep:
-					self.restore_stack(retur)
+    def halt(self):
+        self.halted = True
 
-				if short:
-					v=self.push2((self.ram[addr+1]<<8)|self.ram[addr],retur=retur)
-				else:
-					v=self.get_stack(retur).append(self.ram[addr])
-			elif typ==0x15:
-				if short:
-					v=self.pop2(retur)
-				else:
-					v=self.get_stack(retur).pop()
-				addr=self.pop2(retur=retur)
+    def __repr__(self):
+        res = (f"wst: {self.wst}\n"
+               f"rst: {self.rst}\n"
+               f"pc: {hex(self.pc)}\n")
+        if not self.halted:
+            res += f"next instruction: {disassembler.disassemble(uxn.ram[uxn.pc:])}"
+        return res
+        
+class Varvara(Uxn):
+    def dei(self, a):
+        return super().dei(a)
 
+    def deo(self, a, v):
+        super().deo(a, v)
+        if a == 0x18:
+            sys.stdout.write(chr(v))
 
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.ram[addr]=v>>8
-					self.ram[addr+1]=v&255
-				else:
-					self.ram[addr]=v&255
-			elif typ==0x16:
-				p=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2(self.dei(p),self.dei(p+1),retur)
-				else:
-					self.get_stack(retur).append(self.dei(p))
-						
-			elif typ==0x17:
-				p=self.get_stack(retur).pop()
-				if short:
-					v=self.pop2(retur)
-					if keep:
-						self.restore_stack(retur)
-
-					self.deo(p,(v>>8)&255)
-					self.deo(p+1,v&255)
-				else:
-					v=self.get_stack(retur).pop()
-
-					if keep:
-						self.restore_stack(retur)
-					self.deo(p,v&255)
-			elif typ==0x18:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((a+b)&0xffff,retur=retur)
-				else:
-					self.get_stack(retur).append((a+b)&0xff)
-			elif typ==0x19:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((b-a)&0xffff,retur=retur)
-				else:
-					self.get_stack(retur).append((b-a)&0xff)
-			elif typ==0x1a:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((a*b)&0xffff,retur=retur)
-				else:
-					self.get_stack(retur).append((a*b)&0xff)
-			elif typ==0x1b:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					if a==0:
-						self.push2(0x0000,retur=retur)
-					else:
-						self.push2((a/b)&0xffff,retur=retur)
-				else:
-					if b==0:
-						self.get_stack(retur).append(0x00)
-					else:
-						self.get_stack(retur).append((a/b)&0xff)
-			elif typ==0x1c:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((b&a),retur=retur)
-				else:
-					self.get_stack(retur).append((b&a))
-			elif typ==0x1d:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((b|a),retur=retur)
-				else:
-					self.get_stack(retur).append((b|a))
-			elif typ==0x1e:
-				if short:
-					a=self.pop2(retur)
-					b=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-					b=self.get_stack(retur).pop()
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2((b^a),retur=retur)
-				else:
-					self.get_stack(retur).append((b^a))
-			elif typ==0x1f:
-				if short:
-					a=self.pop2(retur)
-				else:
-					a=self.get_stack(retur).pop()
-				s=self.get_stack(retur).pop()
-
-				rsh=s&0xf
-				lsh=s>>4
-				
-				result=((a>>rsh)<<lsh)
-
-				if keep:
-					self.restore_stack(retur)
-
-				if short:
-					self.push2(result&0xffff,retur=retur)
-				else:
-					self.get_stack(retur).append(result&0xff)
-			label=" "*self.symbols["maxlen"]
-#			if opc in self.symbols:
-#				label=self.symbols[opc]
-#				label+=(" "*(self.symbols["maxlen"]-len(label)))
-#			print("\t",f"{label}\t\t\t",hex(opc),f"{instr:#02x}",[f"{byt:#02x}" for byt in self.wst],[f"{byt:#02x}" for byt in self.rst])
-			pc&=0xffff
-		label=""
-		print(self.ram[:0x10])
-#		if opc in self.symbols:
-#			label=self.symbols[opc]
-#		print("\t",f"{label}\t",hex(opc),f"{instr:#02x}",[f"{byt:#02x}" for byt in self.wst],[f"{byt:#02x}" for byt in self.rst])
+    def getchar(self):
+        c = sys.stdin.read(1)
+        if len(c) == 0:
+            return False
+        self.dev_array[0x12] = ord(c)
+        vec = self.get_vec(0x10)
+        if vec != 0:
+            uxn.eval(vec)
+        return True
