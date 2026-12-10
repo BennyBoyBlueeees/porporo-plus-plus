@@ -24,5 +24,5 @@ YES YES YES PLEASE I BEG OF YOU
 - How will you pass command line arguments to apps? Should there be some kind of modified version of M/PC that allows that? Or some other terminal implementation? Or something else entirely?
 
 ## Credits
-Hundred Rabbits for Varvara/Porporo
-max22- for uxn.py
+- Hundred Rabbits for Varvara/Porporo
+- max22- for uxn.py
