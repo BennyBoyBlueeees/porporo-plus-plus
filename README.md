@@ -22,3 +22,7 @@ YES YES YES PLEASE I BEG OF YOU
 - Figure out some kind of system to stop the entirety of Porporo from locking up when a program does an infinite loop
 - Maybe figure out an elegant way to display an instance's console on screen? Like a transparent overlay over the screen? Or being able to attach log.rom to an instance?
 - How will you pass command line arguments to apps? Should there be some kind of modified version of M/PC that allows that? Or some other terminal implementation? Or something else entirely?
+
+## Credits
+Hundred Rabbits for Varvara/Porporo
+max22- for uxn.py
