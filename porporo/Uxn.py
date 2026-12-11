@@ -1,78 +1,65 @@
 #!/usr/bin/env python3
 
 import sys
-import disassembler
-
-class StackOverflow(Exception):
-    pass
-
-class StackUnderflow(Exception):
-    pass
+import ctypes
+from porporo import disassembler
 
 def signed(u8):
-    if u8 & 0x80:
-        return -(0x100 - u8)
-    else:
-        return u8
+    return ctypes.c_int8(u8).value
+
+def signed16(u16):
+    return ctypes.c_int16(u16).value
 
 class Stack:
     def __init__(self):
         self.array = bytearray(0x100)
         self.view = memoryview(self.array)
-        self.ptr = 0
-        self.kptr = 0
+        self.ptr = ctypes.c_uint8(0)
+        self.kptr = ctypes.c_uint8(0)
         self.k = False
 
     def push8(self, v):
-        if self.ptr >= 0xff:
-            raise StackOverflow()
-        self.view[self.ptr] = v & 0xff
-        self.ptr += 1
+        self.view[self.ptr.value] = v & 0xff
+        self.ptr.value += 1
 
     def push16(self, v):
-        if self.ptr >= 0xfe:
-            raise StackOverflow()
-        self.view[self.ptr] = (v & 0xff00) >> 8
-        self.view[self.ptr+1] = v & 0xff
-        self.ptr += 2
+        self.view[self.ptr.value] = (v & 0xff00) >> 8
+        self.view[self.ptr.value+1] = v & 0xff
+        self.ptr.value += 2
 
     def pop8(self):
         if self.k:
-            ptr = self.kptr
+            ptr = self.kptr.value
         else:
-            ptr = self.ptr
-        if ptr < 1:
-            raise StackUnderflow()
+            ptr = self.ptr.value
         ptr -= 1
         v = self.view[ptr]
         if self.k:
-            self.kptr = ptr
+            self.kptr.value = ptr
         else:
-            self.ptr = ptr
+            self.ptr.value = ptr
         return v
 
     def pop16(self):
         if self.k:
-            ptr = self.kptr
+            ptr = self.kptr.value
         else:
-            ptr = self.ptr
-        if self.ptr < 2:
-            raise StackUnderflow()
+            ptr = self.ptr.value
         ptr -= 2
         v = self.view[ptr] << 8
         v |= self.view[ptr+1]
         if self.k:
-            self.kptr = ptr
+            self.kptr.value = ptr
         else:
-            self.ptr = ptr
+            self.ptr.value = ptr
         return v
 
     def keep(self, mode):
         self.k = mode
-        self.kptr = self.ptr
+        self.kptr.value = self.ptr.value
 
     def __repr__(self):
-        return str([hex(self.array[i]) for i in range(self.ptr)])
+        return str([hex(self.array[i]) for i in range(self.ptr.value)])
 
 class Uxn:
     page_program = 0x100
@@ -124,8 +111,27 @@ class Uxn:
         self.src.keep(self.k) # set keep mode and initialize kptr
 
         if opcode == 0x00:   # LIT
-            self.push(self.src, self.peek(self.pc))
-            self.pc += 2 if self.s else 1
+            if self.k:
+                self.push(self.src, self.peek(self.pc))
+                self.pc += 2 if self.s else 1
+            else:
+                self.k=False
+                self.r=False
+                self.s=True
+                if op == 0x20:
+                    a=self.peek16(self.pc)
+                    flag = self.wst.pop8()
+                    if flag != 0:
+                        self.jump(self.pc+signed16(a)+2)
+                    else:
+                        self.pc+=2
+                if op == 0x40:
+                    a=self.peek16(self.pc)
+                    self.jump(self.pc+signed16(a)+2)
+                if op == 0x60:
+                    a=self.peek16(self.pc)
+                    self.rst.push16(self.pc+2)
+                    self.jump(self.pc+signed16(a)+2)
         elif opcode == 0x01: # INC
             a = self.pop()
             a += 1
@@ -247,6 +253,9 @@ class Uxn:
         elif opcode == 0x1b: # DIV
             b = self.pop()
             a = self.pop()
+            if b==0:
+                a=0
+                b=1
             self.push(self.src, a // b)
         elif opcode == 0x1c: # AND
             b = self.pop()
@@ -266,6 +275,7 @@ class Uxn:
             left = (b & 0xf0) >> 4
             right = b & 0x0f
             self.push(self.src, a >> right << left)
+        self.pc&=0xffff
 
     def push(self, stack, v):
         if self.s:
@@ -280,10 +290,13 @@ class Uxn:
             return self.src.pop8()
 
     def peek8(self, addr):
-        return self.ram[addr]
+        return self.ram[(addr)&0xffff]
 
     def peek16(self, addr):
-        return (self.ram[addr] << 8) | (self.ram[addr+1] & 0xff)
+        return (self.ram[(addr)&0xffff] << 8) | (self.ram[(addr+1)&0xffff] & 0xff)
+
+    def peek16(self, addr):
+        return (self.ram[(addr)&0xff] << 8) | (self.ram[(addr+1)&0xff] & 0xff)
 
     def peek(self, addr):
         if self.s:
@@ -291,12 +304,23 @@ class Uxn:
         else:
             return self.peek8(addr)
 
+    def peek_zp(self, addr):
+        if self.s:
+            return self.peek16_zp(addr)
+        else:
+            return self.peek8(addr)
+
     def poke8(self, addr, v):
         self.ram[addr] = v
 
     def poke16(self, addr, v):
-        self.ram[addr] = (v & 0xff00) >> 8
-        self.ram[addr+1] = v & 0xff
+        self.ram[(addr&0xffff)] = (v & 0xff00) >> 8
+        self.ram[(addr+1)&0xffff] = v & 0xff
+
+
+    def poke16_zp(self, addr, v):
+        self.ram[(addr&0xff)] = (v & 0xff00) >> 8
+        self.ram[(addr+1)&0xff] = v & 0xff
 
     def poke(self, addr, v):
         if self.s:
@@ -341,17 +365,24 @@ class Uxn:
                f"rst: {self.rst}\n"
                f"pc: {hex(self.pc)}\n")
         if not self.halted:
-            res += f"next instruction: {disassembler.disassemble(uxn.ram[uxn.pc:])}"
+            res += f"next instruction: {disassembler.disassemble(self.ram[self.pc:])} ({self.ram[self.pc]:02x})"
         return res
         
-class Varvara(Uxn):
-    def dei(self, a):
-        return super().dei(a)
+class Varvara():
+    def __init__(self):
+        self.uxn=Uxn()
+        self.uxn.deo=lambda a,v: self.deo(self.uxn,a,v)
+        self.uxn.dei=lambda a: self.dei(self.uxn,a)
+    def dei(self, u, a):
+        return Uxn.dei(u,a)
 
-    def deo(self, a, v):
-        super().deo(a, v)
+    def deo(self, u, a, v):
+        Uxn.deo(u, a, v)
         if a == 0x18:
             sys.stdout.write(chr(v))
+    
+    def load(self,r):
+        self.uxn.load(r)
 
     def getchar(self):
         c = sys.stdin.read(1)

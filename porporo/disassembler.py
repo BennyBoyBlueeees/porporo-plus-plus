@@ -30,7 +30,10 @@ OPS = {
     0x1c: "AND",
     0x1d: "ORA",
     0x1e: "EOR",
-    0x1f: "SFT"
+    0x1f: "SFT",
+    0x20: "JCI",
+    0x40: "JMI",
+    0x60: "JSI"
 }
 
 # disassembles only one instruction
@@ -45,6 +48,10 @@ def disassemble(mem):
         res += f"#{mem[1]:02x}"
         if s:
             res += f"{mem[2]:02x}"
+    elif opcode == 0x00 and op!=0x00:
+        res += OPS[op]
+        res += f" {mem[1]:02x}"
+        res += f"{mem[2]:02x}"
     else:
         res += OPS[opcode]
         if s != 0:
