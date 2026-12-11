@@ -18,16 +18,14 @@ def load_sym(f):
 a=Varvara()
 with open("opctest.rom.sym","rb") as f:
     w=load_sym(f)
-    print(w)
 with open("opctest.rom","rb") as f:
     a.load(f.read())
 #a.symbols=w
 a.uxn.set_pc(a.uxn.page_program)
 while not a.uxn.halted:
     a.uxn.step()
-#    if hex(a.pc) in w:
-#        print(w[hex(a.pc)],end="\t")
+#    if hex(a.uxn.pc) in w:
+#        print(w[hex(a.uxn.pc)],end="\t")
 #    else:
 #        print(" "*w["maxlen"],end="\t")
-#    print(a)
-print(list(a.uxn.ram[0x100:0x110]))
+#    print(a.uxn)

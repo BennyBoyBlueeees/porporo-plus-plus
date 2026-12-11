@@ -209,12 +209,12 @@ class Uxn:
             self.push(self.dst, a)
         elif opcode == 0x10: # LDZ
             a = self.src.pop8()
-            v = self.peek(a)
+            v = self.peek_zp(a)
             self.push(self.src, v)
         elif opcode == 0x11: # STZ
             a = self.src.pop8()
             v = self.pop()
-            self.poke(a, v)
+            self.poke_zp(a, v)
         elif opcode == 0x12: # LDR
             a = signed(self.src.pop8())
             v = self.peek(self.pc + a)
@@ -295,7 +295,7 @@ class Uxn:
     def peek16(self, addr):
         return (self.ram[(addr)&0xffff] << 8) | (self.ram[(addr+1)&0xffff] & 0xff)
 
-    def peek16(self, addr):
+    def peek16_zp(self, addr):
         return (self.ram[(addr)&0xff] << 8) | (self.ram[(addr+1)&0xff] & 0xff)
 
     def peek(self, addr):
@@ -327,6 +327,13 @@ class Uxn:
             self.poke16(addr, v)
         else:
             self.poke8(addr, v)
+
+    def poke_zp(self, addr, v):
+        if self.s:
+            self.poke16_zp(addr, v)
+        else:
+            self.poke8(addr, v)
+
 
     def jump(self, a):
         if self.s:
